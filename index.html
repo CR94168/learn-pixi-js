@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pixi.js Card Dealing Animation</title>
+    <!-- Load Tailwind CSS for simple responsive styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Pixi.js v7 library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pixi.js/7.4.2/pixi.min.js"></script>
+    <style>
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            background-color: #0d1117;
+            /* Dark background */
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            padding: 20px;
+        }
+
+        #pixi-container {
+            width: 100%;
+            max-width: 900px;
+            aspect-ratio: 4/3;
+            /* Maintain aspect ratio */
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+            background-color: #0d1117;
+        }
+
+        canvas {
+            display: block;
+            border-radius: 12px;
+        }
+    </style>
+</head>
+
+<body class="p-4">
+
+    <div class="text-white text-center mb-4">
+        <h1 class="text-3xl font-bold rounded-lg p-2 bg-slate-700/50">Card Dealing Simulation (Pixi.js)</h1>
+        <p class="text-sm text-gray-400 mt-1">Watch the cards deal to 6 players around the table with realistic
+            movement.</p>
+    </div>
+
+    <div id="pixi-container" class="rounded-xl overflow-hidden">
+        <!-- Pixi.js canvas will be injected here -->
+    </div>
+
+    <script>
+        // --- Configuration ---
+        const WIDTH = 900;
+        const HEIGHT = 675; // 4:3 aspect ratio
+        const CARD_WIDTH = 50;
+        const CARD_HEIGHT = 70;
+
+        // Timing constants
+        const DEAL_DELAY_MS = 100; // Shortened delay between dealing cards
+        const ANIMATION_DURATION_S = 0.5; // Total time for card flight in seconds
+
+        // Player configuration (coordinates)
+        const players = [
+            // User (Bottom Center)
+            { name: "Player 0 (You)", x: WIDTH / 2, y: HEIGHT - 70 },
+            // Left Side
+            { name: "Player 1", x: 100, y: HEIGHT * 0.65 },
+            { name: "Player 2", x: 100, y: HEIGHT * 0.35 },
+            // Top Side
+            { name: "Player 3", x: WIDTH / 2, y: 70 },
+            // Right Side
+            { name: "Player 4", x: WIDTH - 100, y: HEIGHT * 0.35 },
+            { name: "Player 5", x: WIDTH - 100, y: HEIGHT * 0.65 },
+        ];
+
+        let cardsInFlight = [];
+        let dealingQueue = [];
+        let cardsDealt = 0;
+        const cardsPerPlayer = 2;
+        const totalCardsToDeal = players.length * cardsPerPlayer;
+
+        // --- Utility Functions ---
+
+        /**
+         * Cubic ease-out function. Used for realistic slowing down as the card reaches the target.
+         * @param {number} t - Time value (0 to 1).
+         * @returns {number} Eased value.
+         */
+        function easeOutCubic(t) {
+            return 1 - Math.pow(1 - t, 3);
+        }
+
+        // --- Pixi Setup ---
+        const app = new PIXI.Application({
+            width: WIDTH,
+            height: HEIGHT,
+            backgroundColor: 0x0d1117, // Match body background
+            antialias: true
+        });
+
+        // Add the application's view to the DOM
+        document.getElementById('pixi-container').appendChild(app.view);
+
+        // Resize handler for responsiveness
+        const resizeCanvas = () => {
+            const container = document.getElementById('pixi-container');
+            const rect = container.getBoundingClientRect();
+            app.renderer.resize(rect.width, rect.height);
+
+            // Re-scale the stage to fit the 900x675 logic space
+            // Scaling based on container width is sufficient for this aspect-ratio locked setup
+            app.stage.scale.set(rect.width / WIDTH);
+        };
+
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas(); // Initial resize
+
+        // --- Graphics Drawing Functions ---
+
+        /**
+         * Draws the central playing table.
+         */
+        function drawTable() {
+            const table = new PIXI.Graphics();
+            table.beginFill(0x1F7A4C); // Deep green felt color
+            // Draw a large rounded rectangle for the table
+            table.drawRoundedRect(
+                WIDTH * 0.15, // x
+                HEIGHT * 0.15, // y
+                WIDTH * 0.7, // width
+                HEIGHT * 0.7, // height
+                50 // corner radius
+            );
+            table.endFill();
+            app.stage.addChild(table);
+
+            // Inner felt boundary
+            const boundary = new PIXI.Graphics();
+            boundary.lineStyle(4, 0x145A3E, 1); // Darker green line
+            boundary.drawRoundedRect(
+                WIDTH * 0.15,
+                HEIGHT * 0.15,
+                WIDTH * 0.7,
+                HEIGHT * 0.7,
+                50
+            );
+            app.stage.addChild(boundary);
+
+            return table;
+        }
+
+        /**
+         * Draws the deck of cards in the center of the table.
+         */
+        function drawDeck() {
+            const deck = new PIXI.Graphics();
+            const deckX = WIDTH / 2;
+            const deckY = HEIGHT / 2;
+
+            // Draw a stack of cards (for visual depth)
+            for (let i = 0; i < 5; i++) {
+                deck.lineStyle(2, 0xAA0000, 1); // Red border
+                deck.beginFill(0xFFFFFF); // White body
+                deck.drawRoundedRect(deckX - CARD_WIDTH / 2 + i * 2, deckY - CARD_HEIGHT / 2 + i * 2, CARD_WIDTH, CARD_HEIGHT, 5);
+                deck.endFill();
+            }
+
+            // Draw text label
+            const deckText = new PIXI.Text('DECK', {
+                fontFamily: 'Inter',
+                fontSize: 14,
+                fill: 0x000000
+            });
+            deckText.anchor.set(0.5);
+            deckText.x = deckX + 4; // Adjusted due to stacking offset
+            deckText.y = deckY + 4;
+
+            app.stage.addChild(deck);
+            app.stage.addChild(deckText);
+        }
+
+
+        /**
+         * Draws player markers and labels.
+         */
+        function drawPlayers() {
+            players.forEach((player, index) => {
+                // Player chip/marker
+                const marker = new PIXI.Graphics();
+                marker.beginFill(0x333333); // Dark gray marker
+                marker.lineStyle(2, 0xAAAAAA, 1);
+                marker.drawCircle(player.x, player.y, 25);
+                marker.endFill();
+                app.stage.addChild(marker);
+
+                // Player name label
+                const nameText = new PIXI.Text(player.name, {
+                    fontFamily: 'Inter',
+                    fontSize: 16,
+                    fill: (index === 0) ? 0xDDDDFF : 0xEEEEEE, // Highlight user
+                    fontWeight: (index === 0) ? 'bold' : 'normal',
+                });
+                nameText.anchor.set(0.5);
+                nameText.x = player.x;
+
+                // Position text above or below the marker
+                if (player.y < HEIGHT / 2) {
+                    // Top players: text below
+                    nameText.y = player.y + 40;
+                } else {
+                    // Bottom players: text above
+                    nameText.y = player.y - 40;
+                }
+
+                app.stage.addChild(nameText);
+            });
+        }
+
+        /**
+         * Creates a graphical representation of a card.
+         * @param {number} x - initial x position
+         * @param {number} y - initial y position
+         * @returns {PIXI.Graphics} The card object.
+         */
+        function createCard(x, y) {
+            const card = new PIXI.Graphics();
+            card.lineStyle(3, 0xFFD700, 1); // Gold border
+            card.beginFill(0x990000); // Red/Maroon back
+            card.drawRoundedRect(0, 0, CARD_WIDTH, CARD_HEIGHT, 8);
+            card.endFill();
+            card.pivot.set(CARD_WIDTH / 2, CARD_HEIGHT / 2); // Set pivot to center for rotation
+            card.x = x;
+            card.y = y;
+            app.stage.addChild(card);
+            return card;
+        }
+
+        // --- Dealing Logic ---
+
+        /**
+         * Adds cards to the dealing queue.
+         */
+        function startDealing() {
+            let playerIndex = 0;
+            const deckPos = { x: WIDTH / 2, y: HEIGHT / 2 };
+
+            // Queue up all cards for dealing
+            for (let i = 0; i < totalCardsToDeal; i++) {
+                const targetPlayer = players[playerIndex];
+
+                // Calculate slight offset for stacked cards
+                const offset = Math.floor(i / players.length) * 5;
+
+                dealingQueue.push({
+                    fromX: deckPos.x,
+                    fromY: deckPos.y,
+                    toX: targetPlayer.x + offset,
+                    toY: targetPlayer.y + offset,
+                    player: playerIndex
+                });
+
+                playerIndex = (playerIndex + 1) % players.length; // Move to the next player
+            }
+
+            processDealingQueue();
+        }
+
+        /**
+         * Processes the dealing queue with a delay between cards.
+         */
+        async function processDealingQueue() {
+            if (dealingQueue.length > 0) {
+                const dealInfo = dealingQueue.shift();
+
+                const card = createCard(dealInfo.fromX, dealInfo.fromY);
+
+                // Set initial and final positions
+                card.startX = dealInfo.fromX;
+                card.startY = dealInfo.fromY;
+                card.targetX = dealInfo.toX;
+                card.targetY = dealInfo.toY;
+
+                // Set animation parameters
+                card.targetRotation = Math.random() * 0.5 - 0.25; // Slight random final rotation
+                card.rotationSpeed = Math.random() * 8 + 5; // Consistent spin rate (radians per second)
+                card.startTime = app.ticker.lastTime; // Time in milliseconds when dealing started
+                card.duration = ANIMATION_DURATION_S * 1000; // Duration in milliseconds
+                card.isDealt = false;
+
+                cardsInFlight.push(card);
+                cardsDealt++;
+
+                // Schedule the next card deal
+                if (dealingQueue.length > 0) {
+                    await new Promise(resolve => setTimeout(resolve, DEAL_DELAY_MS));
+                    processDealingQueue();
+                }
+            }
+        }
+
+        // --- Animation Loop ---
+
+        /**
+         * Main animation loop powered by Pixi's Ticker.
+         */
+        app.ticker.add(() => {
+            const currentTime = app.ticker.lastTime;
+
+            for (let i = cardsInFlight.length - 1; i >= 0; i--) {
+                const card = cardsInFlight[i];
+
+                if (card.isDealt) continue;
+
+                const timeElapsed = currentTime - card.startTime;
+
+                // Calculate animation progress (0 to 1)
+                let timeRatio = Math.min(1, timeElapsed / card.duration);
+                const easedProgress = easeOutCubic(timeRatio);
+
+                // 1. Position Update (using Ease Out for realistic slowing down)
+                card.x = card.startX + (card.targetX - card.startX) * easedProgress;
+                card.y = card.startY + (card.targetY - card.startY) * easedProgress;
+
+                // 2. Rotation Update (Consistent Spin)
+                // We use elapsed time for continuous rotation
+                card.rotation = (timeElapsed / 1000) * card.rotationSpeed;
+
+                // 3. Scaling (Subtle Z-axis/Perspective effect)
+                // Card appears slightly smaller in the middle of its flight
+                const maxScaleChange = 0.1;
+                const scaleY = 1 - (maxScaleChange * Math.sin(timeRatio * Math.PI)); // Max drop in scale at 0.5 ratio
+                card.scale.set(1, 1 - scaleY / 2);
+
+                if (timeRatio >= 1) {
+                    // Animation finished
+                    card.x = card.targetX;
+                    card.y = card.targetY;
+                    card.rotation = card.targetRotation; // Snap to final settled rotation
+                    card.scale.set(1); // Snap to final size
+                    card.isDealt = true; // Mark as settled
+                    cardsInFlight.splice(i, 1); // Remove from active flight list
+                }
+            }
+        });
+
+        // --- Initialization ---
+
+        // Draw the static elements
+        drawTable();
+        drawPlayers();
+        drawDeck();
+
+        // Start the dealing process after a short delay
+        setTimeout(startDealing, 1000);
+
+    </script>
+</body>
+
+</html>
